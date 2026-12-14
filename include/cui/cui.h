@@ -185,6 +185,7 @@ typedef struct cui_ctx_desc {
     cui_accent accent;
     bool no_default_fonts;            /* skip the embedded Inter/Geist/Lucide fonts */
     cui_direction direction;
+    bool load_system_cjk;             /* load the system's CJK font as a fallback; see cui_font_add_system_fallback */
 } cui_ctx_desc;
 
 CUI_API cui_ctx *cui_create(const cui_ctx_desc *desc);
@@ -490,9 +491,18 @@ CUI_API cui_font cui_font_load_file(cui_ctx *ui, const char *path);
 /* Replace one of the built-in roles (e.g. use your brand font as CUI_FONT_BODY). */
 CUI_API void cui_font_set_role(cui_ctx *ui, cui_font role, cui_font font);
 /* Glyphs missing from `font` are looked up in `fallback` (e.g. CJK, emoji).
- * With the default fonts, a system CJK font found at startup is already a
- * fallback of the body, medium, display and mono roles. */
+ * Fallbacks are searched in the order they were added, so one added earlier wins. */
 CUI_API void cui_font_add_fallback(cui_ctx *ui, cui_font font, cui_font fallback);
+/* Load the CJK font the system has and make it a fallback of the body, medium,
+ * display and mono roles, so Chinese, Japanese and Korean text draws without the
+ * app loading a face of its own. Faces are probed in a fixed order -- Microsoft
+ * YaHei, SimHei, SimSun under %WINDIR%\Fonts on Windows; PingFang, STHeiti,
+ * Arial Unicode on macOS; Noto Sans CJK, WenQuanYi and AR PL UMing on Linux --
+ * and the first one found wins. Returns the font, or -1 when the system has none,
+ * in which case nothing is loaded. Off by default, because the face costs some
+ * 17 MB of memory and a few milliseconds of startup that an app without CJK text
+ * should not pay; cui_ctx_desc.load_system_cjk calls this when the context is made. */
+CUI_API cui_font cui_font_add_system_fallback(cui_ctx *ui);
 
 typedef struct cui_text_metrics { float width, height, ascent, descent, line_height; } cui_text_metrics;
 /* CUI_TEXT_SHAPING optionally shapes static RTL lines; see docs/integration.md.

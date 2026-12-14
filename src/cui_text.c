@@ -240,34 +240,51 @@ void cui_font_add_fallback(cui_ctx *ui, cui_font font, cui_font fallback) {
     fd->fallbacks[fd->fallback_count++] = fb;
 }
 
-/* 修改：流星 2026-11-30 内置字体只有拉丁字形，探测系统中文字体作为回退，
- * 让所有应用不用额外代码就能显示中文。一个都找不到时什么也不做。 */
-static void cui__load_system_cjk(cui_ctx *ui) {
-    static const char *paths[] = {
+/* The built-in fonts have Latin glyphs only, so CJK text needs a face the system
+ * already has. Reading one costs a few milliseconds at startup and the face's
+ * memory (about 17 MB for Microsoft YaHei), which an app that never draws CJK
+ * should not pay, so this runs only when the app asks for it: through
+ * cui_ctx_desc.load_system_cjk, or by calling this. */
+cui_font cui_font_add_system_fallback(cui_ctx *ui) {
+    cui_font cjk = -1;
+    if (ui->font_count == 0) return -1;   /* no fonts of the roles to fall back from */
 #if defined(_WIN32)
-        "C:/Windows/Fonts/msyh.ttc",      /* 微软雅黑 */
-        "C:/Windows/Fonts/msyh.ttf",
-        "C:/Windows/Fonts/simhei.ttf",    /* 黑体 */
-        "C:/Windows/Fonts/simsun.ttc",    /* 宋体 */
+    /* Windows can be installed anywhere, so the directory comes from %WINDIR%;
+     * C:/Windows is only the fallback for a process that has no environment. */
+    const char *dir = getenv("WINDIR");
+    static const char *const files[] = { "msyh.ttc", "msyh.ttf", "simhei.ttf", "simsun.ttc" };
+    char path[512];
+    if (!dir || !*dir) dir = "C:/Windows";
+    for (int i = 0; i < (int)(sizeof files / sizeof files[0]) && cjk < 0; i++) {
+        snprintf(path, sizeof path, "%s/Fonts/%s", dir, files[i]);
+        cjk = cui_font_load_file(ui, path);
+    }
 #elif defined(__APPLE__)
+    static const char *const paths[] = {
         "/System/Library/Fonts/PingFang.ttc",
         "/System/Library/Fonts/STHeiti Light.ttc",
         "/Library/Fonts/Arial Unicode.ttf",
-#else
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/truetype/arphic/uming.ttc",
-#endif
     };
-    cui_font cjk = -1;
     for (int i = 0; i < (int)(sizeof paths / sizeof paths[0]) && cjk < 0; i++)
         cjk = cui_font_load_file(ui, paths[i]);
-    if (cjk < 0) return;
+#else
+    static const char *const paths[] = {
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",   /* Debian, Ubuntu, Fedora */
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",        /* Arch */
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",           /* Debian fonts-wqy-microhei */
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",             /* Debian fonts-wqy-zenhei */
+        "/usr/share/fonts/truetype/arphic/uming.ttc",
+    };
+    for (int i = 0; i < (int)(sizeof paths / sizeof paths[0]) && cjk < 0; i++)
+        cjk = cui_font_load_file(ui, paths[i]);
+#endif
+    if (cjk < 0) return -1;
     static const cui_font roles[] = { CUI_FONT_BODY, CUI_FONT_MEDIUM, CUI_FONT_DISPLAY, CUI_FONT_MONO };
     for (int i = 0; i < (int)(sizeof roles / sizeof roles[0]); i++)
         cui_font_add_fallback(ui, roles[i], cjk);
+    return cjk;
 }
 
 void cui__fonts_init(cui_ctx *ui, bool defaults) {
@@ -299,7 +316,6 @@ void cui__fonts_init(cui_ctx *ui, bool defaults) {
         /* Geist and Geist Mono fall back to Inter for characters they lack */
         cui_font_add_fallback(ui, CUI_FONT_DISPLAY, CUI_FONT_MEDIUM);
         cui_font_add_fallback(ui, CUI_FONT_MONO, CUI_FONT_BODY);
-        cui__load_system_cjk(ui);   /* 修改：流星 2026-11-30 */
     }
 #else
     (void)defaults;
