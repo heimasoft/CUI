@@ -26,7 +26,7 @@ while (cui_app_frame(app)) {
 cui_app_destroy(app);
 ```
 
-`cui_app_frame` shows the previous frame, waits until there is something to do, and starts the next one. It returns false once the window is closed, or on macOS when the app is quit from its menu, with Cmd-Q, from the Dock or by AppleScript, so the code after the loop always runs. The callback form also gives smooth live resizing on Windows and macOS: the content keeps redrawing while the user drags the window's edge.
+`cui_app_frame` shows the previous frame, waits until there is something to do, and starts the next one. It returns false once the window is closed, or on macOS when the app is quit from its menu, with Cmd-Q, from the Dock or by AppleScript, so the code after the loop always runs. The callback form also gives smooth live resizing on Windows and macOS: the content keeps redrawing while the user drags the window's edge. A loop gets the same with `cui_app_set_live_frame(app, frame, user)`: while the system holds the loop, CUI begins a frame, calls `frame` and presents it. Pass the function your loop calls to build its components. Live frames are ordinary frames, so a component `frame` leaves out loses its state (a scroll position, a text cursor) after a few seconds of dragging. `cui_app_frame` called from `frame` starts no frame, and `frame` must not destroy the app. `NULL` shows the last frame again.
 
 `cui_app_desc` sets up the window. Every field is optional:
 
@@ -71,6 +71,8 @@ if (cui_button(ui, "Minimize")) cui_app_minimize(NULL);
 if (cui_app_window_state(NULL) == CUI_WINDOW_MAXIMIZED && cui_button(ui, "Restore")) cui_app_restore(NULL);
 ```
 
+For a translucent or system-material background, use `cui_app_create_with_backdrop` or `cui_app_run_with_backdrop`, or switch at runtime with `cui_app_set_backdrop`. See [Window backgrounds](platform.md#window-backgrounds) for the roles and fallbacks.
+
 ### Reopen where it was
 
 Save `cui_app_placement` before the window closes and hand it back as `cui_app_desc.placement`. The window then opens with the size and place it had, and maximized if it was:
@@ -86,9 +88,37 @@ cui_app *next = cui_app_create(&(cui_app_desc){ .title = "Notes", .placement = &
 
 A placement holds the size and place the window has when it is neither maximized nor minimized, and whether it is maximized, so a window closed maximized reopens maximized and restores to its normal size. For a minimized window it holds the state the window comes back in: one closed from the taskbar reopens maximized if it was minimized from maximized. The size is in points; the position is the top-left corner of the window's content in desktop coordinates (pixels on Windows and X11, points on macOS), only to be passed back. A place on a monitor that is no longer there is left to the system. Wayland lets a window neither read nor choose its place: there `has_position` is false and the compositor places the window.
 
+### Asking before it closes
+
+An app with unsaved work can keep the window open when the user closes it, and ask first. With `cui_app_set_intercept_close(app, true)`, a request to close keeps the loop running and `cui_app_close_requested(app)` returns true once; `cui_app_quit(app)` then closes the window. Requests that come before the app reads the flag count as one.
+
+```c
+cui_app_set_intercept_close(app, true);
+bool asking = false;
+while (cui_app_frame(app)) {
+    cui_ctx *ui = cui_app_ui(app);
+    if (cui_app_close_requested(app)) {
+        if (saved) cui_app_quit(app);
+        else asking = true;
+    }
+    cui_dialog(ui, "Save changes?", &asking) {
+        cui_dialog_footer(ui) {
+            if (cui_button(ui, "Don't save")) cui_app_quit(app);
+            if (cui_button(ui, "Cancel")) asking = false;
+            if (cui_button(ui, "Save", .variant = CUI_BUTTON_PRIMARY) && save()) cui_app_quit(app);
+        }
+    }
+    /* components */
+}
+```
+
+A request to close is the window's close button, Alt+F4 on Windows and Linux, the close button of [`cui_title_bar`](components-more.md#title-bar), and on macOS also Quit from the menu, Cmd-Q, the Dock and AppleScript. On the SDL backends, Ctrl-C in the terminal that started the app and a SIGTERM (`kill`) are one too, because SDL reports them as a quit. A `cui_app_run` callback turns it on with `cui_app_set_intercept_close(NULL, true)`. Turning it off drops a pending request. Phones have no close request.
+
 ### Your own title bar
 
 With `.custom_title_bar = true` the system's title bar goes and the app draws one with [`cui_title_bar`](components-more.md#title-bar), with its own controls beside the window buttons. The window keeps its border, shadow and resizing on every edge, the bar's empty space moves it, a double click there maximizes it, and on Windows 11 the maximize button opens the snap layouts. This works on Windows. Everywhere else the system keeps its title bar and `cui_title_bar` is an ordinary bar without window buttons, so the same layout works there. Run [`examples/titlebar.c`](../examples/titlebar.c), and with `--system-frame` to compare.
+
+Win32 software windows created with `cui_app_create_with_backdrop` keep their native frame across all backdrop modes when DirectComposition is available. On the fallback path, `CUI_BACKDROP_TRANSLUCENT` and `CUI_BACKDROP_BLUR_ALWAYS` use a layered window with no system title bar, border, or shadow. Set `.custom_title_bar = true` and draw `cui_title_bar` if you need a caption on that path. On Win32, call `cui_app_set_custom_title_bar(app, true)` or `cui_app_set_custom_title_bar(app, false)` on the window thread to switch captions without recreating the window. Use `cui_app_custom_title_bar(app)` to check whether to draw `cui_title_bar`. If a switch changes the client size during a frame, CUI does not present that frame; the next frame uses the new size. See [Platforms](platform.md#window-backgrounds) and [`examples/backdrop.c`](../examples/backdrop.c).
 
 ```c
 cui_app_run(&(cui_app_desc){ .title = "Workspace", .custom_title_bar = true }, frame, NULL);
@@ -140,7 +170,38 @@ cui_disabled_scope(ui, !signed_in) {
 }
 ```
 
-Most components also take `.disabled = true` for one control.
+Most components also take `.disabled = true` for one control. Disabled scopes nest 32 deep; one past that keeps the state of the scope around it, and its end still matches it.
+
+## Clicking on press vs. release
+
+By default, left-click actions (buttons, checkboxes, switches, radios, tabs, chips, menu items and modal scrims) fire when the user **releases** the left mouse button while the pointer is still over the same control. Dragging off before releasing cancels the click.
+
+To trigger click actions immediately on **mouse press** instead, turn it on globally on the context, or override it for a single control or subtree with `cui_click_on_press_scope` (`cui_push_click_on_press` / `cui_pop_click_on_press`):
+
+```c
+cui_set_click_on_press(ui, true);   /* default for this context */
+
+if (cui_button(ui, "Play", .variant = CUI_BUTTON_PRIMARY)) start_playback();
+
+/* Keep destructive actions on release even when the rest of the UI acts on press. */
+cui_click_on_press_scope(ui, false) {
+    if (cui_button(ui, "Delete", .variant = CUI_BUTTON_DANGER)) delete_item();
+}
+```
+
+Scopes nest and override in both directions (`true` inside `false` as well as `false` inside `true`), and `cui_is_click_on_press(ui)` reports the active mode at the current point in the frame.
+
+The scope stack holds 32 overrides. Further pushes keep the deepest stored mode; their matching pops leave that mode intact. Scope state resets at the next frame, while the global setting persists.
+
+Details and edge cases:
+
+- **No double-firing.** Once a press triggers an action, releasing the mouse button does not trigger a second click, even if the action itself flips `cui_set_click_on_press` or swaps the button in place (such as a Start/Stop toggle or a two-step `cui_confirm_button`).
+- **Drag-capable controls stay on release.** Controls that combine dragging and clicking (`cui_scrub`, `cui_slider`, swipe rows, kanban cards, canvases, node and timeline editors) ignore click-on-press so dragging and clicking stay distinct.
+- **Window buttons stay on release.** The minimize, maximize and close buttons of a [custom title bar](#your-own-title-bar) act on release, as the system's title bar does, so sliding off before letting go cancels them. The app's own controls in the bar follow the setting.
+- **Popups and modals.** Menu triggers open their popup on press without closing it in the same frame. Clicking a modal or command-palette scrim follows `cui_is_click_on_press(ui)`, while grabbing a resizable dialog's border still takes precedence and does not close the dialog.
+- **Controls that always act on press.** Right-clicks and context menus, menu-bar triggers, document-tab selection and middle-click close always act on press regardless of this setting. Keyboard activation (Enter and Space) is unchanged.
+
+Keep release as the default for most of an app. Acting on release lets someone who pressed the wrong control slide off it and let go, and accessibility guidelines ask for exactly that (WCAG 2.5.2, Pointer Cancellation): an action on press is fine when it can be undone or when acting on press is the point, such as a transport button, a pad or a piano key. Turn click-on-press on for those controls with a scope rather than for the whole context, and leave anything destructive or hard to undo on release.
 
 ## Your own shortcuts and input
 

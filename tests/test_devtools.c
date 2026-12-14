@@ -4,6 +4,9 @@
  * Interactions find their targets by moving the pointer over the component
  * until it reports what is under it, so the tests do not depend on pixel
  * positions. */
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <cui/cui.h>
 #include <cui/cui_render.h>
 
@@ -56,6 +59,27 @@ static void key(cui_ctx *ui, build_fn fn, void *u, cui_key k, int mods) {
     cui_input_key(ui, CUI_KEY_NONE, false, 0);
 }
 static void type(cui_ctx *ui, build_fn fn, void *u, const char *s) { cui_input_text(ui, s); run(ui, fn, u, 1); }
+
+/* `plain` components leave out their own fill and border. The tests draw this backdrop,
+ * which no theme uses, behind them and look for it where the container would cover it. */
+#define PLAIN_BACKDROP CUI_RGB(0xC81EA0)
+
+/** Render a 900 by 600 frame and say whether the pixel at (x, y) is the plain backdrop. */
+static bool shows_backdrop(cui_ctx *ui, float x, float y) {
+    enum { width = 900, height = 600, stride = width * 4 };
+    static unsigned char px[height * stride];
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px, width, height, stride, CUI_SW_RGBA);
+    const unsigned char *p = &px[(int)y * stride + 4 * (int)x];
+    cui_color c = PLAIN_BACKDROP;
+    return p[0] == c.r && p[1] == c.g && p[2] == c.b;
+}
+
+/** Of the left edge's middle (where a border is) and a point 4 in from it (where only the
+ * fill is), how many show the backdrop: 0 with the container, 2 without it. */
+static int backdrop_points(cui_ctx *ui, cui_rect r) {
+    float y = r.y + r.h / 2;
+    return shows_backdrop(ui, r.x, y) + shows_backdrop(ui, r.x + 4, y);
+}
 
 /* moves the pointer over `r` until *hovered reads `want`; false when it never does */
 static bool find(cui_ctx *ui, build_fn fn, void *u, cui_rect r, const int *hovered, int want, float *x, float *y) {
@@ -573,6 +597,29 @@ static void test_hosted_graph_anchor(void) {
     }
     cui_destroy(ui);
 }
+static void build_plain_graph(cui_ctx *ui, void *u) {
+    static const cui_graph_node nodes[] = { { "app" }, { "ui", "libcui" } };
+    static const cui_graph_edge edges[] = { { 0, 1 } };
+    cui_column(ui, .width = CUI_FILL, .bg = PLAIN_BACKDROP) cui_graph_view(ui, "deps", nodes, 2, edges, 1, .height = 300, .plain = *(bool *)u);
+}
+
+/** `plain` leaves out the graph's fill and border but keeps its keyboard focus ring. */
+static void test_graph_plain(void) {
+    printf("dependency graph: plain leaves out the background and keeps the focus ring\n");
+    for (int k = 0; k < 2; k++) {
+        bool plain = k != 0;
+        cui_ctx *ui = new_ctx(900, 600);
+        run(ui, build_plain_graph, &plain, 4);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "deps"));
+        CHECK(r.w > 800 && r.h == 300);
+        CHECK_EQ(backdrop_points(ui, r), plain ? 2 : 0);
+        key(ui, build_plain_graph, &plain, CUI_KEY_TAB, 0);
+        run(ui, build_plain_graph, &plain, 2);
+        CHECK(!shows_backdrop(ui, r.x - 2, r.y + r.h / 2));   /* the ring, outside the edge */
+        cui_destroy(ui);
+    }
+}
+
 static void test_graph(void) {
     printf("dependency graph: every node reachable, click, keys, cycles, bad edges, top down, 400 nodes\n");
     static const cui_graph_node nodes[] = { { "app" }, { "ui", "libcui" }, { "net" }, { "tls" }, { "zlib" }, { "platform" } };
@@ -672,6 +719,84 @@ static void test_waterfall(void) {
     run(ui, build_wf, &c, 2);
     CHECK(c.sel == -1);
     cui_destroy(ui);
+}
+
+/* Render the labels as well as the fills and the selected, hovered span. */
+static void span_palette_image(bool trace, cui_theme_mode mode, const cui_color *colors, int count,
+                               const uint32_t keys[3], unsigned char *px) {
+    cui_ctx *ui = new_ctx(640, 160);
+    cui_set_theme(ui, mode);
+    cui_trace_track track = { "Worker", false };
+    cui_flame_span fs[3];
+    cui_trace_span ts[3];
+    for (int i = 0; i < 3; i++) {
+        fs[i] = (cui_flame_span){ "Work", i, i + 1, 0, keys[i] };
+        ts[i] = (cui_trace_span){ "Work", i, i + 1, 0, 0, keys[i] };
+    }
+    int sel = 2;
+    cui_id id = cui_make_id(ui, "capture");
+    cui_flame_view fv = { 0, 3, 0 };
+    cui_trace_view tv = { .start = 0, .end = 3 };
+    for (int frame = 0; frame < 3; frame++) {
+        cui_begin_frame(ui, 1.0f / 60);
+        if (trace) {
+            if (!colors && count == 0) cui_trace_view(ui, "capture", &track, 1, ts, 3, &tv, &sel, .height = 120);
+            else cui_trace_view(ui, "capture", &track, 1, ts, 3, &tv, &sel, .height = 120,
+                                .colors = colors, .color_count = count);
+        } else {
+            if (!colors && count == 0) cui_flame_graph(ui, "capture", fs, 3, &fv, &sel, .height = 120);
+            else cui_flame_graph(ui, "capture", fs, 3, &fv, &sel, .height = 120,
+                                 .colors = colors, .color_count = count);
+        }
+        cui_end_frame(ui);
+        cui_rect r = trace ? cui_trace_span_rect(ui, id, &ts[sel]) : cui_flame_span_rect(ui, id, &fs[sel]);
+        CHECK(r.w > 40 && r.h > 0);
+        cui_input_mouse_move(ui, r.x + r.w * 0.75f, r.y + r.h * 0.5f);
+    }
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px, 640, 160, 640 * 4, CUI_SW_RGBA);
+    cui_destroy(ui);
+}
+
+static void test_span_palette(void) {
+    printf("span palette: flame and trace use each palette's hue and shade, or the six series by default\n");
+    const size_t bytes = 640 * 160 * 4;
+    unsigned char *expected = malloc(bytes), *actual = malloc(bytes), *legacy = malloc(bytes);
+    CHECK(expected && actual && legacy);
+    if (!expected || !actual || !legacy) {
+        free(legacy); free(actual); free(expected);
+        return;
+    }
+
+    const uint32_t keys[] = { 5, 6, 11 }, equivalent[] = { 3, 2, 7 };
+    for (int dark = 0; dark <= 1; dark++) {
+        cui_theme_mode mode = dark ? CUI_THEME_DARK : CUI_THEME_LIGHT;
+        cui_ctx *ui = new_ctx(640, 160);
+        cui_set_theme(ui, mode);
+        cui_begin_frame(ui, 1.0f / 60); /* apply the theme before taking a literal color */
+        cui_end_frame(ui);
+        /* Given seven entries: 5 maps to series index 3; 6 to 2; 11 to 1 in the next shade.
+         * One entry is an already resolved RGBA, the others are theme tokens. */
+        cui_color colors[7] = { [4] = CUI_COLOR_SERIES(1), [5] = cui_color_of(ui, CUI_COLOR_SERIES(3)), [6] = CUI_COLOR_SERIES(2) };
+        cui_destroy(ui);
+        for (int tr = 0; tr <= 1; tr++) {
+            span_palette_image(tr != 0, mode, NULL, 0, equivalent, expected);
+            span_palette_image(tr != 0, mode, NULL, 0, keys, legacy);
+            CHECK(memcmp(expected, legacy, bytes) != 0);
+            /* When the same chart uses the seven-entry palette, then every pixel, including the
+             * labels and selection, matches the equivalent legacy hue/shade assignment. */
+            span_palette_image(tr != 0, mode, colors, 7, keys, actual);
+            CHECK(memcmp(expected, actual, bytes) == 0);
+            /* Given a missing color pointer or a nonpositive count, when rendered, then the
+             * chart stays pixel-identical to the six theme series. */
+            span_palette_image(tr != 0, mode, NULL, 7, keys, actual);
+            CHECK(memcmp(legacy, actual, bytes) == 0);
+            span_palette_image(tr != 0, mode, colors, 0, keys, actual);
+            CHECK(memcmp(legacy, actual, bytes) == 0);
+            span_palette_image(tr != 0, mode, colors, -1, keys, actual);
+            CHECK(memcmp(legacy, actual, bytes) == 0);
+        }
+    }
+    free(legacy); free(actual); free(expected);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -986,6 +1111,8 @@ const char *cui__fl_dur(cui_ctx *ui, double s);
 const char *cui__fl_tick(cui_ctx *ui, double t, double step);
 double cui__fl_ruler_step(cui_ctx *ui, float pw, double t0, double t1, double origin);
 float cui__fl_tick_x(float px0, double k, double t0, double origin, double q, double step);
+const char *cui__fl_clock_tick(cui_ctx *ui, double t, double step, bool utc);
+bool cui__fl_clock_origin(double origin, double epoch, bool utc, double *out);
 float cui__text_width(cui_ctx *ui, cui_font font, float size, const char *text, int len, bool tabular);
 static void test_time_ruler(void) {
     printf("time ruler: steps and units past a minute (hours-long and days-long traces)\n");
@@ -1076,6 +1203,97 @@ static void test_time_ruler(void) {
         cui_end_frame(ui);
     }
     CHECK(deep.end > deep.start);
+    /* clock_epoch: the ruler reads the local clock on whole clock steps */
+    {
+        const char *prev_tz = getenv("TZ");
+        char saved_tz[128] = "";
+        bool had_tz = prev_tz != NULL;
+        if (had_tz) snprintf(saved_tz, sizeof saved_tz, "%s", prev_tz);
+#if defined(_WIN32)
+        _putenv_s("TZ", "UTC");
+        _tzset();
+#else
+        setenv("TZ", "UTC", 1);
+        tzset();
+#endif
+        double sat = 1763164800;   /* Sat 15 Nov 2025 00:00 UTC */
+        cui_begin_frame(ui, 1.0f / 60.0f);
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 14 * 3600, 3600, false), "14:00");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600, false), "Sat, Nov 15");         /* a day's start names the day */
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 14 * 3600 + 5 * 60 + 30, 30, false), "14:05:30");
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 86400, 86400, false), "Sun, Nov 16");
+        CHECK_STR(cui__fl_clock_tick(ui, sat - 10 * 86400, 86400, false), "Wed, Nov 5");   /* no zero before the day */
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 30 * 86400, false), "Nov 15, 2025");
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 1.25, 0.05, false), "00:00:01.250");
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 1.9996, 0.001, false), "00:00:02.000");      /* rounds into the next second */
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 1.000003, 1e-6, false), "00:00:01.000003"); /* microseconds below a millisecond */
+        CHECK_STR(cui__fl_clock_tick(ui, sat - 1e-7, 3600, false), "Sat, Nov 15");          /* a hair before midnight is midnight */
+#if defined(_WIN32)
+        CHECK_STR(cui__fl_clock_tick(ui, -86400 * 365.0, 86400, false), "");                /* Windows has no time before 1970 */
+#else
+        CHECK_STR(cui__fl_clock_tick(ui, -86400 * 365.0, 86400, false), "Wed, Jan 1");      /* before 1970: 1969 */
+#endif
+        /* Out-of-range and non-finite timestamps return "" cleanly without UB. */
+        CHECK_STR(cui__fl_clock_tick(ui, 1e20, 3600, false), "");
+        CHECK_STR(cui__fl_clock_tick(ui, -1e20, 3600, false), "");
+        CHECK_STR(cui__fl_clock_tick(ui, (double)NAN, 3600, false), "");
+        /* Custom cui_set_strings names flow into weekday/month clock labels. */
+        cui_strings custom = { .month_short = { [10] = "Nov." }, .weekday_short = { [5] = "Sa" } };
+        cui_set_strings(ui, &custom);
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600, false), "Sa, Nov. 15");
+        cui_set_strings(ui, NULL);
+        cui_end_frame(ui);
+        double mid = -1;
+        CHECK(cui__fl_clock_origin(14 * 3600 + 7, sat, false, &mid) && mid == 0);   /* midnight before the origin, in view time */
+        CHECK(cui__fl_clock_origin(30 * 3600, sat, false, &mid) && mid == 86400);
+        CHECK(cui__fl_clock_origin(-3600, sat + 0.5, false, &mid) && mid == -86400.5);
+        CHECK(cui__fl_clock_origin(30 * 3600, sat + 0.5, true, &mid) && mid == 86400 - 0.5);
+        mid = 7;
+        CHECK(!cui__fl_clock_origin(0, 1e20, false, &mid) && mid == 7);              /* out of range: durations instead */
+        CHECK(!cui__fl_clock_origin(0, (double)NAN, false, &mid) && mid == 7);
+        static cui_trace_track ct[1] = { { "Lane" } };
+        static cui_trace_span cs[1] = { { "Work", 3600, 7200, 0, 0 } };
+        cui_trace_view cv = { 0, 86400, 0 };
+        int csel = -1;
+        static cui_flame_span cf[1] = { { "Work", 3600, 7200, 0, 0 } };
+        cui_flame_view fv = { 0, 86400, 0 };
+        int fsel = -1;
+        cui_begin_frame(ui, 1.0f / 60.0f);
+        cui_trace_view(ui, "clock", ct, 1, cs, 1, &cv, &csel, .height = 200, .clock_epoch = sat);
+        cui_flame_graph(ui, "fclock", cf, 1, &fv, &fsel, .height = 120, .clock_epoch = sat);
+        cui_trace_view(ui, "clock-utc", ct, 1, cs, 1, &cv, &csel, .height = 120, .clock_epoch = sat, .utc = true);
+        /* Non-finite and finite out-of-range clock_epoch values fall back without UB. */
+        cui_trace_view(ui, "clock-inf", ct, 1, cs, 1, &cv, &csel, .height = 120, .clock_epoch = (double)INFINITY);
+        cui_flame_graph(ui, "fclock-nan", cf, 1, &fv, &fsel, .height = 120, .clock_epoch = (double)NAN);
+        cui_trace_view(ui, "clock-far", ct, 1, cs, 1, &cv, &csel, .height = 120, .clock_epoch = 1e20);
+        cui_flame_graph(ui, "fclock-negfar", cf, 1, &fv, &fsel, .height = 120, .clock_epoch = -1e20);
+        cui_end_frame(ui);
+        CHECK(cv.end > cv.start && fv.end > fv.start);
+        /* five hours behind UTC in November: local labels and midnights move, .utc ones do not */
+#if defined(_WIN32)
+        _putenv_s("TZ", "EST5EDT");
+        _tzset();
+#else
+        setenv("TZ", "EST5EDT", 1);
+        tzset();
+#endif
+        cui_begin_frame(ui, 1.0f / 60.0f);
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600, false), "19:00");
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 5 * 3600, 3600, false), "Sat, Nov 15");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600, true), "Sat, Nov 15");
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 14 * 3600, 3600, true), "14:00");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 30 * 86400, true), "Nov 15, 2025");
+        cui_end_frame(ui);
+        CHECK(cui__fl_clock_origin(0, sat, false, &mid) && mid == -19 * 3600.0);
+        CHECK(cui__fl_clock_origin(0, sat, true, &mid) && mid == 0);
+#if defined(_WIN32)
+        _putenv_s("TZ", had_tz ? saved_tz : "");
+        _tzset();
+#else
+        if (had_tz) setenv("TZ", saved_tz, 1); else unsetenv("TZ");
+        tzset();
+#endif
+    }
     cui_destroy(ui);
 }
 
@@ -1648,6 +1866,26 @@ static void build_cv(cui_ctx *ui, void *u) {
     c->r = cui_coverage(ui, "cov", cv2_files, 4);
     if (c->r.activated >= 0) c->activated = c->r.activated;
 }
+static void build_plain_cv(cui_ctx *ui, void *u) {
+    cui_column(ui, .width = CUI_FILL, .bg = PLAIN_BACKDROP) cui_coverage(ui, "cov", cv2_files, 4, .plain = *(bool *)u);
+}
+
+/** `plain` leaves out the coverage tree's own fill and border; its header band stays. */
+static void test_coverage_plain(void) {
+    printf("coverage: plain leaves out the background\n");
+    for (int k = 0; k < 2; k++) {
+        bool plain = k != 0;
+        cui_ctx *ui = new_ctx(900, 600);
+        cui_input_mouse_leave(ui);
+        run(ui, build_plain_cv, &plain, 3);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "cov"));
+        CHECK(r.w > 800 && r.h > 200);
+        CHECK_EQ(backdrop_points(ui, r), plain ? 2 : 0);
+        CHECK(!shows_backdrop(ui, r.x + 4, r.y + 10));   /* the header band */
+        cui_destroy(ui);
+    }
+}
+
 static void test_coverage(void) {
     printf("coverage: totals, folders, sort, fold, activate a file\n");
     cv_ctx c;
@@ -1903,8 +2141,10 @@ int main(void) {
     test_keymap();
     test_commits();
     test_graph();
+    test_graph_plain();
     test_hosted_graph_anchor();
     test_waterfall();
+    test_span_palette();
     test_trace();
     test_trace_links();
     test_trace_links_move();
@@ -1923,6 +2163,7 @@ int main(void) {
     test_histogram_far_time();
     test_histogram_disable();
     test_coverage();
+    test_coverage_plain();
     test_blame();
     test_blame_no_commits();
     test_flags();
