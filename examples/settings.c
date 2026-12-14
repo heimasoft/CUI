@@ -202,5 +202,5 @@ int main(void) {
     s.email_comments = s.email_mentions = true;
     s.push_mentions = true;
     s.font_scale = 1.0f;
-    return cui_app_run(&(cui_app_desc){ .title = "Settings", .width = 1180, .height = 860 }, frame, &s);
+    return cui_app_run(&(cui_app_desc){ .title = "Settings", .width = 1180, .height = 860, .system_cjk = true }, frame, &s);
 }

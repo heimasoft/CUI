@@ -322,5 +322,5 @@ static void frame(cui_ctx *ui, void *user) {
 
 int main(void) {
     static app_state a;
-    return cui_app_run(&(cui_app_desc){ .title = "Grove", .width = 1280, .height = 800 }, frame, &a);
+    return cui_app_run(&(cui_app_desc){ .title = "Grove", .width = 1280, .height = 800, .system_cjk = true }, frame, &a);
 }

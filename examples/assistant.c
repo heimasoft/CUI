@@ -215,5 +215,6 @@ int main(void) {
     static app_state s = { .started = -1, .files = { "quarterly-report.pdf", "metrics.csv" }, .file_count = 2, .removed = -1,
                            .draft = "Now compare these numbers with last quarter." };
     return cui_app_run(&(cui_app_desc){ .title = "Muse", .width = 1440, .height = 900,
-                                        .theme = CUI_THEME_DARK, .accent = CUI_ACCENT_NEUTRAL }, frame, &s);
+                                        .theme = CUI_THEME_DARK, .accent = CUI_ACCENT_NEUTRAL,
+                                        .system_cjk = true }, frame, &s);
 }

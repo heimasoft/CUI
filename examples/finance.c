@@ -297,5 +297,6 @@ static void frame(cui_ctx *ui, void *user) {
 int main(void) {
     static app_state s = { .range = 2 };
     return cui_app_run(&(cui_app_desc){ .title = "Halden", .width = 1440, .height = 940,
-                                        .theme = CUI_THEME_DARK, .accent = CUI_ACCENT_GREEN }, frame, &s);
+                                        .theme = CUI_THEME_DARK, .accent = CUI_ACCENT_GREEN,
+                                        .system_cjk = true }, frame, &s);
 }

@@ -128,5 +128,5 @@ int main(void) {
     static app_state a;
     snprintf(a.path, sizeof a.path, "todo.txt");   /* beside where the app is started */
     load(&a);
-    return cui_app_run(&(cui_app_desc){ .title = "To do", .width = 520, .height = 640 }, frame, &a);
+    return cui_app_run(&(cui_app_desc){ .title = "To do", .width = 520, .height = 640, .system_cjk = true }, frame, &a);
 }

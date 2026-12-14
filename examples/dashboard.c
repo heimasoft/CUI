@@ -221,5 +221,6 @@ static void frame(cui_ctx *ui, void *user) {
 
 int main(void) {
     static app_state s = { .sort = { 0, true }, .selected = 0, .range = 1 };
-    return cui_app_run(&(cui_app_desc){ .title = "Larkspur Dashboard", .width = 1360, .height = 900, .accent = CUI_ACCENT_BLUE }, frame, &s);
+    return cui_app_run(&(cui_app_desc){ .title = "Larkspur Dashboard", .width = 1360, .height = 900, .accent = CUI_ACCENT_BLUE,
+                                        .system_cjk = true }, frame, &s);
 }

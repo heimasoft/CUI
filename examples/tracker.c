@@ -373,5 +373,6 @@ static void frame(cui_ctx *ui, void *user) {
 int main(void) {
     static app_state s = { .nav = 6 };
     return cui_app_run(&(cui_app_desc){ .title = "Orbit", .width = 1440, .height = 900,
-                                        .theme = CUI_THEME_DARK, .accent = CUI_ACCENT_NEUTRAL }, frame, &s);
+                                        .theme = CUI_THEME_DARK, .accent = CUI_ACCENT_NEUTRAL,
+                                        .system_cjk = true }, frame, &s);
 }

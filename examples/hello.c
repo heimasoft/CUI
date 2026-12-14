@@ -3,7 +3,7 @@
 #include <cui/cui_app.h>
 
 int main(void) {
-    cui_app *app = cui_app_create(&(cui_app_desc){ .title = "Hello", .width = 420, .height = 300 });
+    cui_app *app = cui_app_create(&(cui_app_desc){ .title = "Hello", .width = 420, .height = 300, .system_cjk = true });
     if (!app) return 1;
     bool notifications = true;
     int clicks = 0;

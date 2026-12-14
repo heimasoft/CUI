@@ -53,6 +53,7 @@ int main(void) {
         .height = 420,
         .follow_system_theme = true,
         .custom_title_bar = title_bar && !strcmp(title_bar, "1"),
+        .system_cjk = true,
     }, requested, 191);
     if (!app) return 1;
     bool win32 = !strcmp(cui_app_backend(app), "win32");

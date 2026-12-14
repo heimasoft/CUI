@@ -121,5 +121,5 @@ static void frame(cui_ctx *ui, void *user) {
 int main(void) {
     static app_state a = { { 8.0, 10.75, 12.25 }, 3, 2 };
     return cui_app_run(&(cui_app_desc){ .title = "Caffeine", .width = 900, .height = 700, .theme = CUI_THEME_DARK,
-                                        .accent = CUI_ACCENT_BLUE }, frame, &a);
+                                        .accent = CUI_ACCENT_BLUE, .system_cjk = true }, frame, &a);
 }

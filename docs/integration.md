@@ -291,6 +291,8 @@ The built-in fonts have Latin glyphs only. `cui_font_add_system_fallback(ui)` lo
 cui_ctx *ui = cui_create(&(cui_ctx_desc){ .load_system_cjk = true });
 ```
 
+An app that runs through `cui_app` sets `cui_app_desc.system_cjk` instead; the examples set it, so the gallery and the others draw CJK as they are.
+
 Faces are probed in this order, and the first one that exists wins:
 
 | Platform | Faces, in the order they are probed |

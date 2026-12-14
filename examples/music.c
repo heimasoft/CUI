@@ -367,5 +367,6 @@ static void frame(cui_ctx *ui, void *user) {
 int main(void) {
     static app_state s = { .position = 74, .volume = 70, .liked = { true, false, true } };
     return cui_app_run(&(cui_app_desc){ .title = "Tempo", .width = 1440, .height = 1180,
-                                        .theme = CUI_THEME_DARK, .accent = CUI_ACCENT_CORAL }, frame, &s);
+                                        .theme = CUI_THEME_DARK, .accent = CUI_ACCENT_CORAL,
+                                        .system_cjk = true }, frame, &s);
 }

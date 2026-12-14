@@ -217,5 +217,5 @@ int main(void) {
     a.notes[0].pinned = true;
     a.selected = 0;
     a.editing = false;   /* a phone opens on the list */
-    return cui_app_run(&(cui_app_desc){ .title = "Notes", .width = 1100, .height = 720, .accent = CUI_ACCENT_AMBER }, frame, &a);
+    return cui_app_run(&(cui_app_desc){ .title = "Notes", .width = 1100, .height = 720, .accent = CUI_ACCENT_AMBER, .system_cjk = true }, frame, &a);
 }

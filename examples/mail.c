@@ -243,5 +243,5 @@ static void frame(cui_ctx *ui, void *user) {
 int main(void) {
     static mail_app a = { .folder = 0, .selected = 0, .split1 = 0.2f, .split2 = 0.38f };
     messages[0].unread = false;
-    return cui_app_run(&(cui_app_desc){ .title = "Mail", .width = 1280, .height = 800, .accent = CUI_ACCENT_BLUE }, frame, &a);
+    return cui_app_run(&(cui_app_desc){ .title = "Mail", .width = 1280, .height = 800, .accent = CUI_ACCENT_BLUE, .system_cjk = true }, frame, &a);
 }
